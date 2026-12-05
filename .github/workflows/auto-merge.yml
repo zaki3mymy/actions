@@ -2,12 +2,12 @@ name: Auto-merge
 
 # Dependabot の PR が自動でマージしてよいものかを判定し、GitHub の auto-merge を予約・解除する。
 # マージそのものは GitHub が行う（ruleset の必須チェックがそろった時点でマージされる）。
-# 呼び出し元の CI の最後に、CI の結果をまとめるジョブ（CI result）の後で呼ぶ。
+# 呼び出し元の CI の最後に、マージの前に通すチェック（ruleset の必須チェックにしているジョブなど）の後で呼ぶ。
 #
 # 対象は Dependabot の PR だけ（ほかの PR には何もしない。人が手で予約した auto-merge にも触らない）。
 # 次をすべて満たせば予約し、どれかを満たさなければ解除する:
 #   - PR の向き先がデフォルトブランチ（develop と main で運用するリポジトリでは develop。main 向けのリリースの PR は対象外）
-#   - CI result が成功
+#   - 呼び出し元のチェックが成功（checks-result）
 #   - メジャーアップデートではない（Dependabot のコミットメッセージの update-type で判定する。
 #     グループの PR はどれか 1 つでもメジャーなら対象外。nix のように update-type が無いものはメジャーとして扱わない）
 #   - terraform に影響がない（plan が成功して差分がない、または CI の対象のファイルが変わっておらず plan がスキップされた）
@@ -20,8 +20,8 @@ name: Auto-merge
 on:
   workflow_call:
     inputs:
-      ci-result:
-        description: 呼び出し元の CI result ジョブの結果（success / failure / cancelled / skipped）
+      checks-result:
+        description: 呼び出し元の、マージの前に通すチェックのジョブの結果（success / failure / cancelled / skipped）
         type: string
         required: true
       terraform-plan-result:
@@ -62,7 +62,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          CI_RESULT: ${{ inputs.ci-result }}
+          CHECKS_RESULT: ${{ inputs.checks-result }}
           PLAN_RESULT: ${{ inputs.terraform-plan-result }}
           HAS_CHANGES: ${{ inputs.terraform-has-changes }}
         run: |
@@ -72,8 +72,8 @@ jobs:
             reasons+=("向き先がデフォルトブランチ（$DEFAULT_BRANCH）ではない（$BASE_REF）")
           fi
 
-          if [ "$CI_RESULT" != "success" ]; then
-            reasons+=("CI result が成功していない（$CI_RESULT）")
+          if [ "$CHECKS_RESULT" != "success" ]; then
+            reasons+=("チェックが成功していない（$CHECKS_RESULT）")
           fi
 
           # Dependabot のコミットメッセージには、更新した依存関係ごとに update-type が書かれる

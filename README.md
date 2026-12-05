@@ -323,7 +323,7 @@ jobs:
 - 対象は、Dependabot が作り、Dependabot が更新した PR だけ。ほかの PR には何もせず、人が手で予約した auto-merge にも触らない。
 - 次をすべて満たせば予約し（`gh pr merge --auto --squash`）、どれかを満たさなければ解除する（予約されているときだけ）。
   - 向き先がデフォルトブランチ（develop と main で運用するリポジトリでは develop）
-  - `ci-result` が `success`
+  - 呼び出し元のチェック（`checks-result`）が `success`
   - メジャーアップデートを含まない（Dependabot のコミットメッセージの `update-type` で判定。グループの PR は、どれか 1 つでもメジャーなら対象外。nix のように `update-type` が無いものはメジャーとして扱わない）
   - terraform に影響がない（plan が成功して差分がない。CI の対象のファイルが変わっておらず plan がスキップされた場合も含む）
 - 判定の結果と、予約しなかった理由をジョブのサマリーに出す。
@@ -331,14 +331,14 @@ jobs:
 
 呼び出し元で用意するもの。
 
-- CI の結果をまとめるジョブ（`CI result`）。`if: always()` で動かし、どれかのジョブが失敗・キャンセルなら失敗にする。ruleset の必須チェックにする。
+- マージの前に通すチェックの結果を `checks-result` に渡す。ruleset の必須チェックにしているジョブの結果を渡すと、判定と GitHub のマージの条件がそろう。いくつものジョブがあるときは、結果をまとめるジョブ（`if: always()` で動かし、どれかが失敗・キャンセルなら失敗にする）を作り、それを必須チェックにして渡すとよい。
 - terraform plan を `-detailed-exitcode` で実行し、差分の有無（`true` / `false`）をジョブの出力にする。
 - リポジトリの設定で auto-merge を許可する（`allow_auto_merge`）。
 - merge の App を、Dependabot secrets に登録する（Dependabot が起動したワークフローには、Actions secrets が渡されないため）。
 
 | 入力 | 既定 | 内容 |
 |---|---|---|
-| `ci-result` | （必須） | CI result のジョブの結果（`needs.<job>.result`） |
+| `checks-result` | （必須） | マージの前に通すチェックのジョブの結果（`needs.<job>.result`） |
 | `terraform-plan-result` | （必須） | terraform plan のジョブの結果（`needs.<job>.result`） |
 | `terraform-has-changes` | （空） | plan に差分があるか（`true` / `false`） |
 
@@ -346,15 +346,16 @@ jobs:
 # CI（.github/workflows/ci.yml）の最後に足す例
   auto-merge:
     name: Auto-merge
-    # CI result が失敗したときや plan がスキップされたときも、予約の解除や判定のために動かす
+    # チェックが失敗したときや plan がスキップされたときも、予約の解除や判定のために動かす
     if: always() && github.event_name == 'pull_request'
-    needs: [ci-result, terraform-plan]
+    # checks は、ruleset の必須チェックにしているジョブ（例）
+    needs: [checks, terraform-plan]
     permissions:
       contents: read
       pull-requests: read
     uses: zaki3mymy/actions/.github/workflows/auto-merge.yml@main
     with:
-      ci-result: ${{ needs.ci-result.result }}
+      checks-result: ${{ needs.checks.result }}
       terraform-plan-result: ${{ needs.terraform-plan.result }}
       terraform-has-changes: ${{ needs.terraform-plan.outputs.has_changes }}
     secrets:
