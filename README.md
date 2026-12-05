@@ -22,6 +22,12 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 |---|---|
 | `update-otel-lambda-layers.yml` | OTel のコミュニティの Lambda レイヤー（Python 計装・Collector）の新しいバージョンが出ていたら、レイヤーの ARN と `pyproject.toml` の OTel の依存を上げる PR を作る |
 
+### 自動マージ
+
+| ワークフロー | 説明 |
+|---|---|
+| `auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
+
 ### このリポジトリの CI
 
 再利用ワークフローではなく、このリポジトリ自身で動くワークフロー。
@@ -310,6 +316,52 @@ jobs:
       PR_APP_PRIVATE_KEY: ${{ secrets.DEPENDENCY_UPDATER_APP_PRIVATE_KEY }}
 ```
 
+### Dependabot の PR の自動マージ（`auto-merge.yml`）
+
+条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する。マージそのものは、ruleset の必須チェックがそろった時点で GitHub が行う（[zaki3mymy/nandemo-oshirase#171](https://github.com/zaki3mymy/nandemo-oshirase/issues/171)）。
+
+- 対象は、Dependabot が作り、Dependabot が更新した PR だけ。ほかの PR には何もせず、人が手で予約した auto-merge にも触らない。
+- 次をすべて満たせば予約し（`gh pr merge --auto --squash`）、どれかを満たさなければ解除する（予約されているときだけ）。
+  - 向き先がデフォルトブランチ（develop と main で運用するリポジトリでは develop）
+  - `ci-result` が `success`
+  - メジャーアップデートを含まない（Dependabot のコミットメッセージの `update-type` で判定。グループの PR は、どれか 1 つでもメジャーなら対象外。nix のように `update-type` が無いものはメジャーとして扱わない）
+  - terraform に影響がない（plan が成功して差分がない。CI の対象のファイルが変わっておらず plan がスキップされた場合も含む）
+- 判定の結果と、予約しなかった理由をジョブのサマリーに出す。
+- 予約と解除は、merge の GitHub App のトークンで行う。`GITHUB_TOKEN` でマージすると push のイベントが発火せず、マージ後の CD が動かないため。App は ruleset の対象外にしない（対象外にすると、必須チェックを待たずにマージされる）。App に要る権限は Contents・Pull requests・Workflows の write。
+
+呼び出し元で用意するもの。
+
+- CI の結果をまとめるジョブ（`CI result`）。`if: always()` で動かし、どれかのジョブが失敗・キャンセルなら失敗にする。ruleset の必須チェックにする。
+- terraform plan を `-detailed-exitcode` で実行し、差分の有無（`true` / `false`）をジョブの出力にする。
+- リポジトリの設定で auto-merge を許可する（`allow_auto_merge`）。
+- merge の App を、Dependabot secrets に登録する（Dependabot が起動したワークフローには、Actions secrets が渡されないため）。
+
+| 入力 | 既定 | 内容 |
+|---|---|---|
+| `ci-result` | （必須） | CI result のジョブの結果（`needs.<job>.result`） |
+| `terraform-plan-result` | （必須） | terraform plan のジョブの結果（`needs.<job>.result`） |
+| `terraform-has-changes` | （空） | plan に差分があるか（`true` / `false`） |
+
+```yaml
+# CI（.github/workflows/ci.yml）の最後に足す例
+  auto-merge:
+    name: Auto-merge
+    # CI result が失敗したときや plan がスキップされたときも、予約の解除や判定のために動かす
+    if: always() && github.event_name == 'pull_request'
+    needs: [ci-result, terraform-plan]
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: zaki3mymy/actions/.github/workflows/auto-merge.yml@main
+    with:
+      ci-result: ${{ needs.ci-result.result }}
+      terraform-plan-result: ${{ needs.terraform-plan.result }}
+      terraform-has-changes: ${{ needs.terraform-plan.outputs.has_changes }}
+    secrets:
+      AUTO_MERGE_APP_CLIENT_ID: ${{ secrets.AUTO_MERGE_APP_CLIENT_ID }}
+      AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+```
+
 ## 必要なシークレット
 
 | シークレット | 説明 |
@@ -318,3 +370,5 @@ jobs:
 | `BACK_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
 | `PR_APP_CLIENT_ID` | `update-otel-lambda-layers.yml` で PR を作る GitHub App の Client ID。呼び出し元が、依存の更新用の App（例: リポジトリのシークレット `DEPENDENCY_UPDATER_APP_CLIENT_ID`）を渡す |
 | `PR_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵（例: `DEPENDENCY_UPDATER_APP_PRIVATE_KEY`） |
+| `AUTO_MERGE_APP_CLIENT_ID` | `auto-merge.yml` で auto-merge を予約・解除する GitHub App（merge の App）の Client ID。呼び出し元の Dependabot secrets に登録する |
+| `AUTO_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
