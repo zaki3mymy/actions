@@ -7,10 +7,16 @@ name: Update OTel Lambda layers
 # - レイヤーの ARN は、呼び出し元の Terraform のファイル（terraform-files）の中の文字列を書き換える。
 #   リージョン・アカウント・Collector のアーキテクチャは今の ARN のものを使い、
 #   レイヤーのバージョン（ARN の最後の :N）はリリースノートに載っている ARN から取る
-# - Python 計装レイヤーのタグの requirements.txt・nodeps-requirements.txt にあるバージョンに合わせて、
-#   pyproject.toml の opentelemetry-* の依存を == で固定し、uv lock する（ローカルと本番のバージョンをそろえる）。
+# - Python 計装レイヤーのタグの requirements.txt（layer-python/0.22.0 までは nodeps-requirements.txt も）に
+#   あるバージョンに合わせて、pyproject.toml の opentelemetry-* の依存を == で固定し、uv lock する
+#   （ローカルと本番のバージョンをそろえる）。
 #   レイヤーに無い opentelemetry-instrumentation-*（urllib など、アプリが自分のレイヤーで足すもの）は、
-#   opentelemetry-instrumentation と同じバージョンにする（python-contrib のパッケージはバージョンが同じ）
+#   レイヤーの opentelemetry-distro と同じバージョンにする。計装のパッケージは opentelemetry-instrumentation を
+#   同じバージョンの == で求めるので、本当に合わせたいのはレイヤーの opentelemetry-instrumentation だが、
+#   layer-python/0.23.0 から requirements.txt に opentelemetry-instrumentation の行が無い。
+#   opentelemetry-distro は opentelemetry-instrumentation を同じバージョンの == で求めるので、同じバージョンになる。
+#   その前提が崩れたとき（requirements.txt や uv.lock の opentelemetry-instrumentation が
+#   opentelemetry-distro と違うとき）は失敗する。ずれると、トレースがエラーも出さずに切れるおそれがあるため
 # - Python 計装レイヤーの .pyc の Python のバージョンと、呼び出し元の Lambda のランタイム（Terraform の
 #   runtime = "python3.x"）を比べ、違えば警告を出す（PR の本文の先頭と、ワークフローの警告）。
 #   .pyc はそれを作った Python でしか使えず、違うランタイムではコールドスタートのたびにコンパイルし直すので遅くなる
@@ -111,6 +117,7 @@ jobs:
           import re
           import subprocess
           import tomllib
+          import urllib.error
           import urllib.request
           from pathlib import Path
 
@@ -172,18 +179,37 @@ jobs:
                   changed.append(str(path))
 
           # Python 計装レイヤーに入っているパッケージのバージョン
+          # nodeps-requirements.txt は layer-python/0.23.0 で requirements.txt にまとめられて無くなった
           pins = {}
-          for name in ("requirements.txt", "nodeps-requirements.txt"):
+          for name, required in (("requirements.txt", True), ("nodeps-requirements.txt", False)):
               url = (
                   f"https://raw.githubusercontent.com/{upstream}/layer-python/{python_version}"
                   f"/python/src/otel/otel_sdk/{name}"
               )
-              with urllib.request.urlopen(url) as res:
-                  for line in res.read().decode().splitlines():
-                      line = line.split("#", 1)[0].strip()
-                      if "==" in line:
-                          pkg, ver = line.split("==", 1)
-                          pins[pkg.strip().lower()] = ver.strip()
+              try:
+                  with urllib.request.urlopen(url) as res:
+                      body = res.read().decode()
+              except urllib.error.HTTPError as e:
+                  if e.code == 404 and not required:
+                      print(f"{name} はありません")
+                      continue
+                  raise
+              for line in body.splitlines():
+                  line = line.split("#", 1)[0].strip()
+                  if "==" in line:
+                      pkg, ver = line.split("==", 1)
+                      pins[pkg.strip().lower()] = ver.strip()
+
+          # レイヤーに無い計装のパッケージのバージョン（先頭のコメントを参照）
+          if "opentelemetry-distro" not in pins:
+              raise SystemExit("レイヤーの requirements.txt に opentelemetry-distro がありません")
+          instrumentation_version = pins["opentelemetry-distro"]
+          layer_instrumentation = pins.get("opentelemetry-instrumentation")
+          if layer_instrumentation not in (None, instrumentation_version):
+              raise SystemExit(
+                  "レイヤーの requirements.txt の opentelemetry-instrumentation"
+                  f"（{layer_instrumentation}）が opentelemetry-distro（{instrumentation_version}）と違います"
+              )
 
           project = Path(os.environ["PYTHON_PROJECT"])
           pyproject = project / "pyproject.toml"
@@ -197,7 +223,7 @@ jobs:
               if name in pins:
                   ver = pins[name]
               elif name.startswith("opentelemetry-instrumentation-"):
-                  ver = pins["opentelemetry-instrumentation"]
+                  ver = instrumentation_version
               else:
                   raise SystemExit(f"{name} のバージョンがレイヤーの requirements.txt にありません")
               new_text = new_text.replace(f'"{dep}"', f'"{name}=={ver}"')
@@ -208,9 +234,20 @@ jobs:
           if changed:
               subprocess.run(["uv", "lock"], cwd=project, check=True)
 
+          # uv.lock に入った opentelemetry-instrumentation（計装のパッケージが求めるもの）が、
+          # レイヤーに合わせたバージョンになっているか
+          lock = tomllib.loads((project / "uv.lock").read_text())
+          locked = {p["name"]: p.get("version") for p in lock.get("package", [])}
+          locked_instrumentation = locked.get("opentelemetry-instrumentation")
+          if locked_instrumentation not in (None, instrumentation_version):
+              raise SystemExit(
+                  f"uv.lock の opentelemetry-instrumentation（{locked_instrumentation}）が"
+                  f"レイヤーの opentelemetry-distro（{instrumentation_version}）と違います"
+              )
+
           print("changed:", changed)
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"instrumentation={pins.get('opentelemetry-instrumentation', '')}\n")
+              f.write(f"instrumentation={instrumentation_version}\n")
               f.write(f"sdk={pins.get('opentelemetry-sdk', '')}\n")
           PY
 
