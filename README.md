@@ -205,7 +205,7 @@ changelog:
         - "*"
 ```
 
-ラベル（`breaking`・`feat`・`fix`・`skip-release-notes`）は zaki3mymy/github の Terraform で作っている。
+ラベル（`breaking`・`feat`・`fix`・`skip-release-notes`）は zaki3mymy/account-baseline の Terraform で作っている。
 
 ### リリース PR（`release-pr.yml`）
 
