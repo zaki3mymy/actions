@@ -205,8 +205,6 @@ changelog:
         - "*"
 ```
 
-ラベル（`breaking`・`feat`・`fix`・`skip-release-notes`）は zaki3mymy/account-baseline の Terraform で作っている。
-
 ### リリース PR（`release-pr.yml`）
 
 develop → main のリリース PR を作る。「リリースする」と決めたときに、ラッパーを手で実行する。
