@@ -78,7 +78,7 @@ jobs:
       # uv のバージョンは、呼び出し元の pyproject.toml（または uv.toml）の [tool.uv] required-version で決める
       # （無ければ最新）。uv のバージョンが変わると uv.lock の書き方（revision）が変わることがあるため、
       # 呼び出し元の CI やローカルと同じバージョンで uv lock する
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           working-directory: ${{ inputs.python-project }}
 
