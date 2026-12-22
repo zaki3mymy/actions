@@ -117,7 +117,22 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+        # gh は PR の状態を見て、その場でマージするか予約するかを選ぶ。直前に別の PR がマージされたときなど、
+        # 状態を見てから予約するまでの間に PR がマージできる状態に変わると、予約が拒否されて失敗する
+        # （Pull request is in unstable status）。やり直せば状態を取り直すので、少し待って繰り返す
+        run: |
+          max_attempts=5
+          for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+            if gh pr merge --auto --squash "$PR_URL"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt "$max_attempts" ]; then
+              echo "失敗しました（$attempt/$max_attempts 回目）。5 秒後にやり直します。"
+              sleep 5
+            fi
+          done
+          echo "::error::$max_attempts 回試しましたが、auto-merge を予約できませんでした。"
+          exit 1
 
       # 前の push で予約したまま、あとから条件を満たさなくなった場合（リベースで plan に差分が出たなど）に解除する
       - name: Disable auto-merge
