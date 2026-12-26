@@ -21,6 +21,16 @@ versions_block := {"terraform": [{
 
 backend_block := {"terraform": [{"backend": {"s3": [{}]}}]}
 
+data_block := {"data": {"aws_ssm_parameter": {"app_id": [{"name": "/app/x"}]}}}
+
+ephemeral_block := {"ephemeral": {"aws_ssm_parameter": {"key": [{"arn": "arn:aws:ssm:x"}]}}}
+
+moved_block := {"moved": [{"from": "${aws_s3_bucket.a}", "to": "${aws_s3_bucket.b}"}]}
+
+import_block := {"import": [{"to": "${aws_s3_bucket.a}", "id": "a"}]}
+
+removed_block := {"removed": [{"from": "${aws_s3_bucket.a}"}]}
+
 test_root_module_with_recommended_layout_has_no_violation if {
 	count(all_denies) == 0 with input as [
 		tf_file("envs/dev/versions.tf", versions_block),
@@ -58,7 +68,7 @@ test_terraform_block_outside_versions_tf_and_backend_tf_is_denied if {
 }
 
 test_other_block_in_dedicated_file_is_denied if {
-	deny_unexpected_block_in_dedicated_file == {"modules/m/variables.tf: variables.tf には variable ブロックだけを書けます(resource ブロックがあります)"} with input as [tf_file("modules/m/variables.tf", resource_block)]
+	deny_unexpected_block_in_dedicated_file == {"modules/m/variables.tf: variables.tf に書けるブロックは [\"variable\"] だけです(resource ブロックがあります)"} with input as [tf_file("modules/m/variables.tf", resource_block)]
 }
 
 test_backend_in_versions_tf_is_denied if {
@@ -94,4 +104,36 @@ test_directory_whose_name_only_contains_modules_is_not_child_module if {
 
 test_file_directly_under_modules_directory_is_child_module if {
 	deny_root_module_only_file_in_child_module == {"modules/providers.tf: providers.tf は子モジュール(modules/ の下)には置けません"} with input as [tf_file("modules/providers.tf", provider_block)]
+}
+
+test_providers_tf_can_have_data_and_ephemeral_blocks_for_provider_settings if {
+	count(all_denies) == 0 with input as [tf_file("envs/dev/providers.tf", object.union(provider_block, object.union(data_block, ephemeral_block)))]
+}
+
+test_data_and_ephemeral_blocks_can_be_written_outside_providers_tf if {
+	count(all_denies) == 0 with input as [tf_file("modules/m/main.tf", object.union(resource_block, object.union(data_block, ephemeral_block)))]
+}
+
+test_resource_block_in_providers_tf_is_denied if {
+	deny_unexpected_block_in_dedicated_file == {"envs/dev/providers.tf: providers.tf に書けるブロックは [\"data\", \"ephemeral\", \"provider\"] だけです(resource ブロックがあります)"} with input as [tf_file("envs/dev/providers.tf", object.union(provider_block, resource_block))]
+}
+
+test_moved_import_and_removed_blocks_in_their_own_files_have_no_violation if {
+	count(all_denies) == 0 with input as [
+		tf_file("envs/dev/moved.tf", moved_block),
+		tf_file("envs/dev/imports.tf", import_block),
+		tf_file("envs/dev/removed.tf", removed_block),
+	]
+}
+
+test_moved_import_and_removed_blocks_outside_their_own_files_are_denied if {
+	deny_block_outside_dedicated_file == {
+		"envs/dev/main.tf: moved ブロックは [\"moved.tf\"] にだけ書けます",
+		"envs/dev/main.tf: import ブロックは [\"imports.tf\"] にだけ書けます",
+		"envs/dev/main.tf: removed ブロックは [\"removed.tf\"] にだけ書けます",
+	} with input as [tf_file("envs/dev/main.tf", object.union(moved_block, object.union(import_block, removed_block)))]
+}
+
+test_other_block_in_moved_tf_is_denied if {
+	deny_unexpected_block_in_dedicated_file == {"envs/dev/moved.tf: moved.tf に書けるブロックは [\"moved\"] だけです(resource ブロックがあります)"} with input as [tf_file("envs/dev/moved.tf", object.union(moved_block, resource_block))]
 }

@@ -51,12 +51,16 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 |---|---|---|---|
 | `versions.tf` | `terraform` ブロック（`required_version` と `required_providers` だけ） | 置く | 置く |
 | `backend.tf` | `terraform` ブロック（`backend` だけ） | 置く | 置けない |
-| `providers.tf` | `provider` ブロックだけ | 置く | 置けない |
+| `providers.tf` | `provider` ブロックと、provider の設定に使う値を読む `data`・`ephemeral` ブロック | 置く | 置けない |
 | `variables.tf` | `variable` ブロックだけ | 置く | 置く |
 | `outputs.tf` | `output` ブロックだけ | 置く | 置く |
-| 上記以外（`main.tf` や、`network.tf` のように論理的なまとまりで分けたファイル） | `resource`・`data`・`module`・`locals` など、上のファイルに決まっていないブロック | 置く | 置く |
+| `moved.tf` | `moved` ブロックだけ | 置く | 置く |
+| `imports.tf` | `import` ブロックだけ | 置く | 置く |
+| `removed.tf` | `removed` ブロックだけ | 置く | 置く |
+| 上記以外（`main.tf` や、`network.tf` のように論理的なまとまりで分けたファイル） | `resource`・`data`・`ephemeral`・`module`・`locals` など、上のファイルに決まっていないブロック | 置く | 置く |
 
-- `variable`・`output`・`provider`・`terraform` のブロックは、上の表のファイルにしか書けない
+- `variable`・`output`・`provider`・`terraform`・`moved`・`import`・`removed` のブロックは、上の表のファイルにしか書けない
+- `moved`・`import`・`removed` は、リソースの移動・取り込み・state から外す作業のためのブロックなので、作業が終わったらファイルごと消せるように分ける
 - 子モジュールに `provider` ブロックがあると、呼び出し側で `count`・`for_each`・`depends_on` を使えず、呼び出しを消したときにリソースを削除する provider もなくなるため、`backend.tf`・`providers.tf` はルートモジュールにだけ置く
 - 検査するのは git 管理下のすべての `.tf`。変更したファイルだけでは、フックのバージョンを上げたときに既存の `.tf` が検査されないため
 

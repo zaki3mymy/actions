@@ -13,7 +13,16 @@ block_by_dedicated_file := {
 	"providers.tf": "provider",
 	"versions.tf": "terraform",
 	"backend.tf": "terraform",
+	# リソースの移動・取り込み・state から外す作業のブロックは、作業が終わったらファイルごと消せるように分ける
+	"moved.tf": "moved",
+	"imports.tf": "import",
+	"removed.tf": "removed",
 }
+
+# 中身を決めているファイルに、そのファイルのブロックのほかに書けるブロック。
+# provider の設定に使う値（認証情報など）を読む data・ephemeral は、provider の近くにあるほうが読みやすい。
+# これらのブロックはほかのファイルにも書けるので、block_by_dedicated_file とは分ける
+extra_blocks_by_dedicated_file := {"providers.tf": {"data", "ephemeral"}}
 
 # terraform ブロックの中で、ファイルごとに書ける設定
 terraform_settings_by_file := {
@@ -39,11 +48,11 @@ deny_block_outside_dedicated_file contains msg if {
 deny_unexpected_block_in_dedicated_file contains msg if {
 	some file in input
 	name := file_name(file.path)
-	expected_block := block_by_dedicated_file[name]
+	allowed_blocks := {block_by_dedicated_file[name]} | object.get(extra_blocks_by_dedicated_file, name, set())
 	some block, _ in file.contents
-	block != expected_block
+	not block in allowed_blocks
 
-	msg := sprintf("%s: %s には %s ブロックだけを書けます(%s ブロックがあります)", [file.path, name, expected_block, block])
+	msg := sprintf("%s: %s に書けるブロックは %v だけです(%s ブロックがあります)", [file.path, name, sort(allowed_blocks), block])
 }
 
 deny_unexpected_terraform_setting contains msg if {
