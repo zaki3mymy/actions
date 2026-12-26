@@ -1,0 +1,7 @@
+- id: terraform-file-layout
+  name: Check terraform file layout
+  description: Terraform のブロックを決まったファイルに書いているかを conftest で検査する（conftest が必要）
+  entry: hooks/terraform-file-layout.sh
+  language: script
+  files: \.tf$
+  pass_filenames: false
