@@ -1,0 +1,41 @@
+name: conftest
+
+# policy/ のポリシーの書式とテストを検査する（このリポジトリ自身の CI。再利用ワークフローではない）。
+on:
+  pull_request:
+    paths:
+      - "policy/**"
+      - "hooks/**"
+      - ".pre-commit-hooks.yaml"
+      - ".github/workflows/conftest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CONFTEST_VERSION: "0.71.0"
+  # https://github.com/open-policy-agent/conftest/releases/download/v0.71.0/checksums.txt の値
+  CONFTEST_SHA256: "765dfefdf0730693d7541ea0147e10d530a54ed257bbfec055ff34c837ffdf72"
+
+jobs:
+  conftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install conftest
+        run: |
+          archive="$RUNNER_TEMP/conftest.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"
+          echo "$CONFTEST_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" conftest
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check rego format
+        run: conftest fmt --check policy
+
+      - name: Run rego tests
+        run: conftest verify --policy policy/terraform

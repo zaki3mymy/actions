@@ -1,6 +1,6 @@
 # actions
 
-Shared GitHub Actions reusable workflows.
+Shared GitHub Actions reusable workflows and pre-commit hooks.
 
 ## Workflows
 
@@ -35,6 +35,43 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 | ワークフロー | 説明 |
 |---|---|
 | `actionlint.yml` | ワークフローに変更のある PR で、すべてのワークフローを [actionlint](https://github.com/rhysd/actionlint) で検査する（手動でも実行できる） |
+| `conftest.yml` | `policy/` や pre-commit のフックに変更のある PR で、ポリシーの書式とテストを [conftest](https://www.conftest.dev/) で検査する（手動でも実行できる） |
+
+## pre-commit のフック
+
+| フック | 説明 |
+|---|---|
+| `terraform-file-layout` | Terraform のブロックを決まったファイルに書いているかを検査する |
+
+### Terraform のファイル構成（`terraform-file-layout`）
+
+[HashiCorp のスタイルガイド](https://developer.hashicorp.com/terraform/language/style)に合わせたファイル構成になっているかを、`policy/terraform` のポリシーで検査する。
+
+| ファイル | 書けるもの | ルートモジュール | 子モジュール（`modules/` の下） |
+|---|---|---|---|
+| `versions.tf` | `terraform` ブロック（`required_version` と `required_providers` だけ） | 置く | 置く |
+| `backend.tf` | `terraform` ブロック（`backend` だけ） | 置く | 置けない |
+| `providers.tf` | `provider` ブロックだけ | 置く | 置けない |
+| `variables.tf` | `variable` ブロックだけ | 置く | 置く |
+| `outputs.tf` | `output` ブロックだけ | 置く | 置く |
+| 上記以外（`main.tf` や、`network.tf` のように論理的なまとまりで分けたファイル） | `resource`・`data`・`module`・`locals` など、上のファイルに決まっていないブロック | 置く | 置く |
+
+- `variable`・`output`・`provider`・`terraform` のブロックは、上の表のファイルにしか書けない
+- 子モジュールに `provider` ブロックがあると、呼び出し側で `count`・`for_each`・`depends_on` を使えず、呼び出しを消したときにリソースを削除する provider もなくなるため、`backend.tf`・`providers.tf` はルートモジュールにだけ置く
+- 検査するのは git 管理下のすべての `.tf`。変更したファイルだけでは、フックのバージョンを上げたときに既存の `.tf` が検査されないため
+
+[conftest](https://www.conftest.dev/) を使うので、フックを使うリポジトリで conftest を入れておく（pre-commit は入れない）。
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/zaki3mymy/actions
+    rev: <コミットの SHA>
+    hooks:
+      - id: terraform-file-layout
+```
+
+`rev` は、`pre-commit autoupdate --bleeding-edge --freeze --repo https://github.com/zaki3mymy/actions` で main の最新のコミットに上げられる。
 
 ## 使い方
 
