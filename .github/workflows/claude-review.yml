@@ -112,9 +112,10 @@ jobs:
 
             ## 見る点
 
-            - Issue や PR の本文に書かれた解法も、正しいとは限らない。より単純な方法があれば、その方法を示す
+            - Issue や PR の本文に書かれた解法や、その理由も、正しいとは限らない。理由が差分と合っているかを確かめ、より単純な方法があれば、その方法を示す
             - バグ修正は、症状ではなく原因を直しているか
-            - 同じ情報を、2か所以上で管理していないか
+            - 同じ情報（設定値、コマンドとそのオプション、バージョン、ファイルやパスの一覧など）を、2か所以上に書いていないか。
+              今は食い違っていなくても、片方だけ変えると食い違うものは 🟡 軽微として指摘する（「起きる条件を示せない推測」には当たらない）
             - テストは、結果を検証しているか。コードを実行しているだけになっていないか
             - コードを読めば分かることを書いたコメントは、消すように指摘する。コメントには、ほかの方法を採らなかった理由などを書く
             - Terraform: IAM の権限が必要な範囲より広くないか。リソースの作り直しでデータや URL が失われないか
@@ -122,7 +123,8 @@ jobs:
 
             ## 指摘しないもの
 
-            - CI で分かること（リント、フォーマット、型、テストの失敗、カバレッジ、秘密情報の検査）
+            - CI で分かる失敗（リント・フォーマット・型の違反、テストの失敗、カバレッジ、秘密情報の検査）。
+              ツールの設定やワークフローの書き方の問題は、CI では分からないので指摘する
             - 好みの違い、起きる条件を示せない推測
             - ロックファイル（`uv.lock`、`flake.lock`、`.terraform.lock.hcl` など）の中身
 
@@ -140,6 +142,20 @@ jobs:
             --permission-mode default
             --allowedTools "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh api --paginate repos/${{ github.repository }}/pulls/${{ env.PR_NUMBER }}/comments)"
             --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"start_line":{"type":"integer"},"body":{"type":"string"}},"required":["path","line","body"]}}},"required":["summary","comments"]}'
+
+      # 浅いレビューや、ツールが拒否されたことに後から気づけるように、ターン数と拒否されたツールをジョブのログに出す。
+      # 実行ログ全体を artifact に残さないのは、ツールの結果をすべて含み、claude-code-action も
+      # 公開のログに出さないよう注意しているため（Read はワークスペースの外も読める）
+      - name: Show turns and denied tools
+        if: always() && steps.review.outputs.execution_file != ''
+        # 調べるためだけのステップなので、失敗してもレビューの投稿を止めない
+        continue-on-error: true
+        env:
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          jq -r '.[] | select(.type == "result")
+            | "turns: \(.num_turns)",
+              (.permission_denials // [] | .[] | "::warning::Denied tool: \(.tool_name) \(.tool_input | tostring)")' "$EXECUTION_FILE"
 
       # Claude にインラインコメントのツールで投稿させると、指摘が1件ずつ別のレビューになり、まとめとも分かれるので、
       # レビューを作る API で一度に投稿する
