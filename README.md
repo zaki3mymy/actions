@@ -28,6 +28,12 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 |---|---|
 | `auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
 
+### レビュー
+
+| ワークフロー | 説明 |
+|---|---|
+| `claude-review.yml` | Claude が PR をレビューし、まとめとインラインコメントを1つのレビューとして付ける |
+
 ### このリポジトリの CI
 
 再利用ワークフローではなく、このリポジトリ自身で動くワークフロー。
@@ -403,6 +409,45 @@ jobs:
       AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
 ```
 
+### Claude による PR のレビュー（`claude-review.yml`）
+
+Claude が PR をレビューし、まとめと指摘（インラインコメント）を1つのレビューとして付ける。
+
+- 動くのは、PR を作ったときと、リポジトリのオーナーが PR に `@claude review` とコメントしたとき。フォークの PR はレビューしない。bot の PR は、作ったときにはレビューしない。
+- 重要度、書き方、どのリポジトリでも見る点は、ワークフローのプロンプトに書いてある。リポジトリごとの観点（避けたいこと、特に注意する場所など）は、呼び出し元の `REVIEW.md` に書く（なくても動く）。共通の観点と違うときは、`REVIEW.md` が優先される。
+- 必須チェックにはしない（サブスクリプションの利用枠を使い切ったときに、マージできなくなるため）。
+- `issue_comment` のワークフローは、デフォルトブランチのものが動く。呼び出し元の変更を `@claude review` で試せるのは、デフォルトブランチにマージした後。
+
+CI が Terraform の plan を PR にコメントしていれば、`@claude review` のときに plan も確かめる。plan のコメントは、次の形にする（PR を作ったときのレビューは plan より先に終わることが多いので、plan が付いた後に `@claude review` とコメントする）。
+
+- `github-actions`（`GITHUB_TOKEN`）が投稿する。ほかの人が投稿した偽の plan は読まない。
+- 本文を `<!-- terraform-plan:<環境など> -->` で始める。
+- 本文に `対象のコミット: <PR の head の SHA>` を書く。レビューするコミットと違う plan や、書かれていない plan は使わない。
+
+```yaml
+# .github/workflows/claude-review.yml
+name: Claude review
+run-name: "Claude review: #${{ github.event.pull_request.number || github.event.issue.number }}"
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [develop] # リリース PR は、develop に入るときにレビュー済みなので対象にしない
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: zaki3mymy/actions/.github/workflows/claude-review.yml@main
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+```
+
 ## 必要なシークレット
 
 | シークレット | 説明 |
@@ -413,3 +458,4 @@ jobs:
 | `PR_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵（例: `DEPENDENCY_UPDATER_APP_PRIVATE_KEY`） |
 | `AUTO_MERGE_APP_CLIENT_ID` | `auto-merge.yml` で auto-merge を予約・解除する GitHub App（merge の App）の Client ID。呼び出し元の Dependabot secrets に登録する |
 | `AUTO_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
+| `CLAUDE_CODE_OAUTH_TOKEN` | `claude-review.yml` で Claude のサブスクリプションを使うためのトークン。`claude setup-token` で発行する |
