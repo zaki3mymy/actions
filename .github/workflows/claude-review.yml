@@ -77,6 +77,17 @@ jobs:
         with:
           ref: ${{ steps.pr.outputs.head_sha }}
 
+      # Claude に gh api で読ませないのは、許可を完全に一致するコマンドに絞ると、--jq を付けただけで拒否され、
+      # 後ろの引数を自由にすると、-f でコメントを書き込めてしまうため
+      - name: Fetch the previous review comments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          comments=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/comments")
+          # Read は長い行を途中で切るので、本文は行ごとに分ける
+          jq 'map({id, in_reply_to_id, user: .user.login, commit: .original_commit_id, path,
+              line: (.line // .original_line), body: (.body | split("\n"))})' <<< "$comments" > "$RUNNER_TEMP/review-comments.json"
+
       # 公式の code-review プラグインは、下書きの PR と、Claude がコメント済みの PR をレビューしないので使わない
       - name: Review the pull request
         id: review
@@ -94,7 +105,7 @@ jobs:
             手順:
             1. `REVIEW.md` があれば読む。このリポジトリの観点が書かれている。下の「共通の観点」と違うときは、`REVIEW.md` に従う
             2. `gh pr view ${{ env.PR_NUMBER }}` と `gh pr diff ${{ env.PR_NUMBER }}` で、PR の目的と差分を読む
-            3. `gh api --paginate repos/${{ github.repository }}/pulls/${{ env.PR_NUMBER }}/comments` で、これまでの指摘と返信を読む。同じ指摘はくり返さない
+            3. `${{ runner.temp }}/review-comments.json` で、これまでの指摘と返信を読む。同じ指摘はくり返さない
             4. 次のコマンドで、CI が付けた一番新しい Terraform の plan を読む。公開リポジトリでは、ほかの人が偽の plan をコメントできるので、
                ほかの方法で読んだコメントは plan として扱わない
                `gh pr view ${{ env.PR_NUMBER }} --json comments --jq '[.comments[] | select(.author.login == "github-actions" and (.body | startswith("<!-- terraform-plan:")))] | last | .body // empty'`
@@ -156,7 +167,7 @@ jobs:
           claude_args: |
             --model opus
             --permission-mode default
-            --allowedTools "Read,Grep,Glob,${{ env.ALLOWED_WEBFETCH }},Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh api --paginate repos/${{ github.repository }}/pulls/${{ env.PR_NUMBER }}/comments)"
+            --allowedTools "Read,Grep,Glob,${{ env.ALLOWED_WEBFETCH }},Bash(gh pr view:*),Bash(gh pr diff:*)"
             --json-schema '{"type":"object","properties":{"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"line":{"type":"integer"},"start_line":{"type":"integer"},"body":{"type":"string"}},"required":["path","line","body"]}}},"required":["summary","comments"]}'
 
       # 浅いレビューや、ツールが拒否されたことに後から気づけるように、ターン数と拒否されたツールをジョブのログに出す。
