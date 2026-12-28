@@ -11,10 +11,17 @@ inputs:
     description: 成功していることを確かめるチェックの名前（ruleset の必須チェックにしているジョブなど）
     required: true
 
+outputs:
+  auto-merge-pulls:
+    description: >-
+      自動でよいと判定した PR（下書きを除く）の一覧の JSON（例: [{"number": 1, "head_sha": "..."}]）。なければ []
+    value: ${{ steps.judge.outputs.auto-merge-pulls }}
+
 runs:
   using: composite
   steps:
     - name: Judge open pull requests
+      id: judge
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}

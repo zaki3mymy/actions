@@ -46,8 +46,12 @@ def judge(
     ]
 
 
+def is_auto(conditions: list[Condition]) -> bool:
+    return all(c.ok for c in conditions)
+
+
 def render(head_sha: str, conditions: list[Condition]) -> str:
-    verdict = "🟢 自動でよい" if all(c.ok for c in conditions) else "👀 人が見る"
+    verdict = "🟢 自動でよい" if is_auto(conditions) else "👀 人が見る"
     lines = [f"- {'✅' if c.ok else '❌'} {c.text}" for c in conditions]
     return "\n".join(
         [
@@ -57,8 +61,6 @@ def render(head_sha: str, conditions: list[Condition]) -> str:
             *lines,
             "",
             f"対象のコミット: {head_sha}",
-            "",
-            "判定を表示するだけで、マージはされません。",
         ]
     )
 
@@ -77,6 +79,7 @@ def main() -> None:
     else:
         pulls = _gh_list(f"{repo}/pulls?state=open&base={os.environ['BASE_BRANCH']}")
 
+    auto = []
     for pull in pulls:
         # Dependabot の PR は、CI の auto-merge ジョブが別の条件で判定する
         if pull["user"]["type"] == "Bot":
@@ -89,12 +92,19 @@ def main() -> None:
         names = [
             name for f in files for name in (f["filename"], f.get("previous_filename")) if name
         ]
-        body = render(
-            head_sha, judge(head_sha, allowed_paths, names, checks["check_runs"], reviews)
-        )
+        conditions = judge(head_sha, allowed_paths, names, checks["check_runs"], reviews)
+        # 下書きは GitHub がマージを拒否するので、呼び出し元に渡さない
+        if is_auto(conditions) and not pull["draft"]:
+            auto.append({"number": number, "head_sha": head_sha})
+        body = render(head_sha, conditions)
         print(f"#{number}\n{body}\n")
         if not args.dry_run:
             _post_comment(repo, number, body)
+
+    # 手元で実行したときは GITHUB_OUTPUT がない
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as f:
+            f.write(f"auto-merge-pulls={json.dumps(auto)}\n")
 
 
 def _judge_files(allowed_paths: list[str], files: list[str]) -> Condition:

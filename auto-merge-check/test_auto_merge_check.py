@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import auto_merge_check
@@ -18,6 +19,15 @@ def review(body="指摘はありません", commit=HEAD, login="github-actions[b
     }
 
 
+def pull(number, user_type="User", draft=False):
+    return {
+        "number": number,
+        "user": {"type": user_type},
+        "head": {"sha": HEAD},
+        "draft": draft,
+    }
+
+
 def verdict(files=("src/a.py",), checks=CI_OK, reviews=None):
     conditions = judge(
         HEAD, ALLOWED, list(files), checks, [review()] if reviews is None else reviews
@@ -30,9 +40,13 @@ HUMAN = "👀 人が見る"
 
 
 @pytest.fixture
-def fake_github(monkeypatch):
-    """src だけを変え、CI もレビューも済んだ PR が1つ開いている GitHub の代わり。"""
+def fake_github(monkeypatch, tmp_path):
+    """src だけを変え、CI もレビューも済んだ PR が1つ開いている GitHub の代わり。
+
+    番号が2の PR だけは、レビューが付いていない。
+    """
     state = {"comments": [], "minimized": [], "reviews": [review()], "paths": []}
+    state["pulls"] = [pull(1)]
 
     def gh(path, *args):
         state["paths"].append(path)
@@ -45,17 +59,18 @@ def fake_github(monkeypatch):
         elif "/files" in path:
             return [{"filename": "src/a.py"}]
         elif "/reviews" in path:
-            return state["reviews"]
+            return [] if "/pulls/2/" in path else state["reviews"]
         elif "/check-runs" in path:
             return {"check_runs": CI_OK}
         else:
-            return [{"number": 1, "user": {"type": "User"}, "head": {"sha": HEAD}}]
+            return state["pulls"]
 
     monkeypatch.setattr(auto_merge_check, "_gh", gh)
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     monkeypatch.setenv("ALLOWED_PATHS", "src/\n\n  README.md\n")
     monkeypatch.setenv("CI_CHECK_NAME", "ci / CI result")
     monkeypatch.setenv("BASE_BRANCH", "develop")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
     monkeypatch.setattr("sys.argv", ["auto_merge_check.py"])
     return state
 
@@ -164,3 +179,23 @@ def test_no_file_is_allowed_when_the_allowed_paths_are_empty(fake_github, monkey
 def test_the_judged_text_is_what_the_review_workflow_writes(text):
     workflow = Path(__file__).parents[1] / ".github/workflows/claude-review.yml"
     assert text in workflow.read_text(encoding="utf-8")
+
+
+def test_output_lists_only_the_pulls_that_can_be_merged_automatically(fake_github, tmp_path):
+    fake_github["pulls"] = [pull(1), pull(2), pull(3, "Bot"), pull(4), pull(5, draft=True)]
+    main()
+    name, _, value = (tmp_path / "output").read_text().strip().partition("=")
+    assert name == "auto-merge-pulls"
+    assert json.loads(value) == [{"number": 1, "head_sha": HEAD}, {"number": 4, "head_sha": HEAD}]
+
+
+def test_output_is_an_empty_list_when_no_pull_can_be_merged_automatically(fake_github, tmp_path):
+    fake_github["pulls"] = [pull(2)]
+    main()
+    assert (tmp_path / "output").read_text() == "auto-merge-pulls=[]\n"
+
+
+def test_main_runs_without_the_output_file(fake_github, monkeypatch):
+    monkeypatch.delenv("GITHUB_OUTPUT")
+    main()
+    assert len(fake_github["comments"]) == 1

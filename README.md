@@ -416,7 +416,7 @@ jobs:
 
 ### 人が作った PR の自動マージの判定（`auto-merge-check`）
 
-人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する。表示するだけで、マージはしない。
+人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。自動でよい PR の一覧を出力するので、マージするかは呼び出し元で決める。
 
 - デフォルトブランチ向けの開いている PR を、呼ばれるたびにすべて判定する。コメントで起動した `claude-review.yml` が終わったときは、イベントに PR の番号が入らないため。bot の PR は対象外。
 - 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示する。
@@ -462,6 +462,25 @@ jobs:
             src/
             docs/
             README.md
+```
+
+| 出力 | 内容 |
+|---|---|
+| `auto-merge-pulls` | 自動でよいと判定した PR（下書きを除く）の一覧の JSON（例: `[{"number": 1, "head_sha": "..."}]`）。なければ `[]` |
+
+呼び出し元でマージするときは、判定の後にプッシュされたコミットをマージしないように、`head_sha` を指定する。トークンは `GITHUB_TOKEN` ではなく GitHub App のものを使う（`GITHUB_TOKEN` でマージすると、push のイベントが発火せず、マージ後の CD が動かないため）。
+
+```yaml
+      # 判定のステップに id: check を付けておく
+      - name: Merge
+        if: steps.check.outputs.auto-merge-pulls != '[]'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PULLS: ${{ steps.check.outputs.auto-merge-pulls }}
+        run: |
+          jq -r '.[] | "\(.number) \(.head_sha)"' <<< "$PULLS" | while read -r number head_sha; do
+            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$head_sha"
+          done
 ```
 
 コメントせずに結果だけを見るには、手元で `--dry-run` と PR の番号を付けて実行する。
