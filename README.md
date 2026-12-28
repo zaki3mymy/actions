@@ -30,7 +30,7 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 
 | composite action | 説明 |
 |---|---|
-| `auto-merge-check` | 人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない） |
+| `auto-merge-check` | PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない） |
 
 ### レビュー
 
@@ -414,9 +414,9 @@ jobs:
       AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
 ```
 
-### 人が作った PR の自動マージの判定（`auto-merge-check`）
+### PR の自動マージの判定（`auto-merge-check`）
 
-人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。
+PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。Dependabot の PR は対象外で、`auto-merge.yml` が別の条件で判定し、auto-merge の予約までする。
 
 - 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と判定する。
   - デフォルトブランチ向けの PR で、下書きでも bot が作った PR でもない

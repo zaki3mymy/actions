@@ -92,12 +92,12 @@ def main() -> None:
 
 def _judge_pull(pull: dict[str, Any]) -> Condition:
     if pull["user"]["type"] == "Bot":
-        return Condition(False, "bot が作った PR")
+        return Condition(False, "bot が作った PR（この判定の対象外）")
     if pull["draft"]:
         return Condition(False, "下書きの PR")
     if pull["base"]["ref"] != pull["base"]["repo"]["default_branch"]:
         return Condition(False, "デフォルトブランチ向けの PR ではない")
-    return Condition(True, "人が作った、デフォルトブランチ向けの PR で、下書きではない")
+    return Condition(True, "デフォルトブランチ向けの PR で、下書きでも bot が作った PR でもない")
 
 
 def _judge_files(allowed_paths: list[str], files: list[str]) -> Condition:
