@@ -1,0 +1,35 @@
+name: pytest
+
+# Python のスクリプトの書式とテストを検査する（このリポジトリ自身の CI。再利用ワークフローではない）。
+on:
+  pull_request:
+    paths:
+      - "**.py"
+      - "ruff.toml"
+      # テストが、レビューのまとめの文をこのファイルと照らす
+      - ".github/workflows/claude-review.yml"
+      - ".github/workflows/pytest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTEST_VERSION: "9.2.0"
+  RUFF_VERSION: "0.17.8"
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run ruff
+        run: |
+          pipx run "ruff==$RUFF_VERSION" check
+          pipx run "ruff==$RUFF_VERSION" format --check
+
+      - name: Run pytest
+        run: pipx run "pytest==$PYTEST_VERSION"

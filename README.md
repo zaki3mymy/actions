@@ -1,6 +1,6 @@
 # actions
 
-Shared GitHub Actions reusable workflows and pre-commit hooks.
+Shared GitHub Actions reusable workflows, composite actions and pre-commit hooks.
 
 ## Workflows
 
@@ -28,6 +28,10 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 |---|---|
 | `auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
 
+| composite action | 説明 |
+|---|---|
+| `auto-merge-check` | 人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない） |
+
 ### レビュー
 
 | ワークフロー | 説明 |
@@ -42,6 +46,7 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 |---|---|
 | `actionlint.yml` | ワークフローに変更のある PR で、すべてのワークフローを [actionlint](https://github.com/rhysd/actionlint) で検査する（手動でも実行できる） |
 | `conftest.yml` | `policy/` や pre-commit のフックに変更のある PR で、ポリシーの書式とテストを [conftest](https://www.conftest.dev/) で検査する（手動でも実行できる） |
+| `pytest.yml` | Python のスクリプトに変更のある PR で、書式を [ruff](https://docs.astral.sh/ruff/) で、動きを [pytest](https://docs.pytest.org/) で検査する（手動でも実行できる） |
 
 ## pre-commit のフック
 
@@ -407,6 +412,63 @@ jobs:
     secrets:
       AUTO_MERGE_APP_CLIENT_ID: ${{ secrets.AUTO_MERGE_APP_CLIENT_ID }}
       AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+```
+
+### 人が作った PR の自動マージの判定（`auto-merge-check`）
+
+人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する。表示するだけで、マージはしない。
+
+- デフォルトブランチ向けの開いている PR を、呼ばれるたびにすべて判定する。コメントで起動した `claude-review.yml` が終わったときは、イベントに PR の番号が入らないため。bot の PR は対象外。
+- 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示する。
+  - 変えたファイルが、すべて `allowed-paths` にある
+  - `ci-check-name` のチェックが成功している
+  - `claude-review.yml` のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
+- 判定が変わると新しくコメントし、前のコメントを折りたたむ。
+- `workflow_run` で起動する。デフォルトブランチのワークフローが使われるので、PR の中で `allowed-paths` を広げても、その PR の判定は変わらない。
+- `allowed-paths` に `.github/` を入れない。入れると、条件を緩める PR も「自動でよい」になる。
+
+| 入力 | 既定 | 内容 |
+|---|---|---|
+| `allowed-paths` | （必須） | 自動でマージしてよいファイル（改行で区切る）。`/` で終わるものはディレクトリの下すべて、それ以外はそのファイルだけを表す |
+| `ci-check-name` | （必須） | 成功していることを確かめるチェックの名前（ruleset の必須チェックにしているジョブなど） |
+
+```yaml
+# .github/workflows/auto-merge-check.yml
+name: Auto-merge check
+
+on:
+  workflow_run:
+    workflows: [CI, Claude review] # CI と、claude-review.yml を呼ぶワークフローの name
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: auto-merge-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # PR に「@claude review」以外のコメントが付いたときは、レビューがスキップされて終わる。判定は変わらない
+    if: github.event.workflow_run.conclusion != 'skipped'
+    permissions:
+      checks: read # CI の結果を読むため
+      pull-requests: write # 判定をコメントするため
+    steps:
+      - uses: zaki3mymy/actions/auto-merge-check@main
+        with:
+          ci-check-name: CI result
+          allowed-paths: |
+            src/
+            docs/
+            README.md
+```
+
+コメントせずに結果だけを見るには、手元で `--dry-run` と PR の番号を付けて実行する。
+
+```bash
+GITHUB_REPOSITORY=<owner>/<repo> CI_CHECK_NAME="CI result" ALLOWED_PATHS=$'src/\ndocs/\nREADME.md' \
+  python3 auto-merge-check/auto_merge_check.py --dry-run <PR の番号>
 ```
 
 ### Claude による PR のレビュー（`claude-review.yml`）

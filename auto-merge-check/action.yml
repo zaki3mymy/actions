@@ -1,0 +1,24 @@
+name: Auto-merge check
+description: 人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない）
+
+# 再利用ワークフローにしないのは、別のファイルのスクリプトが呼び出し元に届かず、チェックアウトの手順が要るため
+inputs:
+  allowed-paths:
+    description: >-
+      自動でマージしてよいファイル（改行で区切る）。/ で終わるものはディレクトリの下すべて、それ以外はそのファイルだけを表す
+    required: true
+  ci-check-name:
+    description: 成功していることを確かめるチェックの名前（ruleset の必須チェックにしているジョブなど）
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Judge open pull requests
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ALLOWED_PATHS: ${{ inputs.allowed-paths }}
+        CI_CHECK_NAME: ${{ inputs.ci-check-name }}
+        BASE_BRANCH: ${{ github.event.repository.default_branch }}
+      run: python3 "$GITHUB_ACTION_PATH/auto_merge_check.py"
