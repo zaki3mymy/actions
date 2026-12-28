@@ -26,7 +26,7 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 
 | ワークフロー | 説明 |
 |---|---|
-| `auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
+| `dependabot-auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
 
 | composite action | 説明 |
 |---|---|
@@ -366,7 +366,7 @@ jobs:
       PR_APP_PRIVATE_KEY: ${{ secrets.DEPENDENCY_UPDATER_APP_PRIVATE_KEY }}
 ```
 
-### Dependabot の PR の自動マージ（`auto-merge.yml`）
+### Dependabot の PR の自動マージ（`dependabot-auto-merge.yml`）
 
 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する。マージそのものは、ruleset の必須チェックがそろった時点で GitHub が行う（[zaki3mymy/nandemo-oshirase#171](https://github.com/zaki3mymy/nandemo-oshirase/issues/171)）。
 
@@ -404,7 +404,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: zaki3mymy/actions/.github/workflows/auto-merge.yml@main
+    uses: zaki3mymy/actions/.github/workflows/dependabot-auto-merge.yml@main
     with:
       checks-result: ${{ needs.checks.result }}
       terraform-plan-result: ${{ needs.terraform-plan.result }}
@@ -414,9 +414,11 @@ jobs:
       AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
 ```
 
+以前の名前の `auto-merge.yml` は、呼び出し元が `dependabot-auto-merge.yml` に移るまで残している。新しく使うときは `dependabot-auto-merge.yml` を呼ぶ。
+
 ### PR の自動マージの判定（`auto-merge-check`）
 
-PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。Dependabot の PR は対象外で、`auto-merge.yml` が別の条件で判定し、auto-merge の予約までする。
+PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。Dependabot の PR は対象外で、`dependabot-auto-merge.yml` が別の条件で判定し、auto-merge の予約までする。
 
 - 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と判定する。
   - デフォルトブランチ向けの PR で、下書きでも bot が作った PR でもない
@@ -517,6 +519,6 @@ jobs:
 | `BACK_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
 | `PR_APP_CLIENT_ID` | `update-otel-lambda-layers.yml` で PR を作る GitHub App の Client ID。呼び出し元が、依存の更新用の App（例: リポジトリのシークレット `DEPENDENCY_UPDATER_APP_CLIENT_ID`）を渡す |
 | `PR_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵（例: `DEPENDENCY_UPDATER_APP_PRIVATE_KEY`） |
-| `AUTO_MERGE_APP_CLIENT_ID` | `auto-merge.yml` で auto-merge を予約・解除する GitHub App（merge の App）の Client ID。呼び出し元の Dependabot secrets に登録する |
+| `AUTO_MERGE_APP_CLIENT_ID` | `dependabot-auto-merge.yml` で auto-merge を予約・解除する GitHub App（merge の App）の Client ID。呼び出し元の Dependabot secrets に登録する |
 | `AUTO_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude-review.yml` で Claude のサブスクリプションを使うためのトークン。`claude setup-token` で発行する |
