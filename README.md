@@ -416,77 +416,55 @@ jobs:
 
 ### 人が作った PR の自動マージの判定（`auto-merge-check`）
 
-人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。自動でよい PR の一覧を出力するので、マージするかは呼び出し元で決める。
+人が作った PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。
 
-- デフォルトブランチ向けの開いている PR を、呼ばれるたびにすべて判定する。コメントで起動した `claude-review.yml` が終わったときは、イベントに PR の番号が入らないため。bot の PR は対象外。
-- 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と表示する。
-  - 変えたファイルが、すべて `allowed-paths` にある
-  - `ci-check-name` のチェックが成功している
+- 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と判定する。
+  - デフォルトブランチ向けの PR で、下書きでも bot が作った PR でもない
+  - 変えたファイルが、すべて `allowed-paths` にある。`.github/` の下は、`allowed-paths` に書いても「人が見る」にする（`allowed-paths` を広げる PR が、自分自身を「自動でよい」にできないようにするため）
   - `claude-review.yml` のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
-- 判定が変わると新しくコメントし、前のコメントを折りたたむ。
-- `workflow_run` で起動する。デフォルトブランチのワークフローが使われるので、PR の中で `allowed-paths` を広げても、その PR の判定は変わらない。
-- `allowed-paths` に `.github/` を入れない。入れると、条件を緩める PR も「自動でよい」になる。
+- CI の成功と、スレッドの解決は見ない。ruleset で必須にし、GitHub の auto-merge を予約して、GitHub に待たせる。
+- 判定が変わると新しくコメントし、前のコメントを折りたたむ。プッシュしただけでは判定し直さないので、どのコミットの判定かをコメントに書く。
 
 | 入力 | 既定 | 内容 |
 |---|---|---|
+| `pull-number` | （必須） | 判定する PR の番号 |
 | `allowed-paths` | （必須） | 自動でマージしてよいファイル（改行で区切る）。`/` で終わるものはディレクトリの下すべて、それ以外はそのファイルだけを表す |
-| `ci-check-name` | （必須） | 成功していることを確かめるチェックの名前（ruleset の必須チェックにしているジョブなど） |
+
+| 出力 | 内容 |
+|---|---|
+| `auto-merge` | 自動でマージしてよければ `true`、人が見るなら `false` |
+| `head-sha` | 判定したコミット |
+
+`claude-review.yml` を呼ぶワークフローに、レビューの後で動くジョブとして足す。レビューが動かなかったとき（`@claude review` 以外のコメントなど）は、このジョブも動かない。
 
 ```yaml
-# .github/workflows/auto-merge-check.yml
-name: Auto-merge check
-
-on:
-  workflow_run:
-    workflows: [CI, Claude review] # CI と、claude-review.yml を呼ぶワークフローの name
-    types: [completed]
-
-permissions: {}
-
-concurrency:
-  group: auto-merge-check
-
-jobs:
-  check:
+  auto-merge-check:
+    name: Auto-merge check
+    needs: review # claude-review.yml を呼ぶジョブ
     runs-on: ubuntu-latest
-    # PR に「@claude review」以外のコメントが付いたときは、レビューがスキップされて終わる。判定は変わらない
-    if: github.event.workflow_run.conclusion != 'skipped'
     permissions:
-      checks: read # CI の結果を読むため
       pull-requests: write # 判定をコメントするため
     steps:
       - uses: zaki3mymy/actions/auto-merge-check@main
+        id: check
         with:
-          ci-check-name: CI result
+          pull-number: ${{ github.event.pull_request.number || github.event.issue.number }}
           allowed-paths: |
             src/
             docs/
             README.md
 ```
 
-| 出力 | 内容 |
-|---|---|
-| `auto-merge-pulls` | 自動でよいと判定した PR（下書きを除く）の一覧の JSON（例: `[{"number": 1, "head_sha": "..."}]`）。なければ `[]` |
+判定をもとに auto-merge を予約するときは、次に注意する。
 
-呼び出し元でマージするときは、判定の後にプッシュされたコミットをマージしないように、`head_sha` を指定する。トークンは `GITHUB_TOKEN` ではなく GitHub App のものを使う（`GITHUB_TOKEN` でマージすると、push のイベントが発火せず、マージ後の CD が動かないため）。
+- 判定の後にプッシュされたコミットを予約しないように、`head-sha` を指定する（`gh pr merge --auto --match-head-commit`）。
+- 予約した後にプッシュされたら、予約を解除する。解除しないと、レビューしていないコミットも、CI が通ればマージされる。
+- `GITHUB_TOKEN` ではなく GitHub App のトークンを使う（`GITHUB_TOKEN` でマージすると、push のイベントが発火せず、マージ後の CD が動かないため）。
 
-```yaml
-      # 判定のステップに id: check を付けておく
-      - name: Merge
-        if: steps.check.outputs.auto-merge-pulls != '[]'
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PULLS: ${{ steps.check.outputs.auto-merge-pulls }}
-        run: |
-          jq -r '.[] | "\(.number) \(.head_sha)"' <<< "$PULLS" | while read -r number head_sha; do
-            gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$head_sha"
-          done
-```
-
-コメントせずに結果だけを見るには、手元で `--dry-run` と PR の番号を付けて実行する。
+コメントせずに結果だけを見るには、手元で `--dry-run` を付けて実行する。
 
 ```bash
-GITHUB_REPOSITORY=<owner>/<repo> CI_CHECK_NAME="CI result" ALLOWED_PATHS=$'src/\ndocs/\nREADME.md' \
+GITHUB_REPOSITORY=<owner>/<repo> ALLOWED_PATHS=$'src/\ndocs/\nREADME.md' \
   python3 auto-merge-check/auto_merge_check.py --dry-run <PR の番号>
 ```
 

@@ -1,7 +1,6 @@
 """PR を自動でマージしてよいかを判定し、結果を PR のコメントに載せる。マージはしない。
 
-引数がなければ、開いているデフォルトブランチ向けの PR をすべて判定する。
-コメントせずに、指定した PR の結果だけを見るには、--dry-run と PR の番号を付ける。
+コメントせずに結果だけを見るには、--dry-run を付ける。
 """
 
 from __future__ import annotations
@@ -10,7 +9,6 @@ import argparse
 import json
 import os
 import subprocess
-import urllib.parse
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,16 +31,15 @@ class Condition:
 
 
 def judge(
-    head_sha: str,
+    pull: dict[str, Any],
     allowed_paths: list[str],
     files: list[str],
-    check_runs: list[dict[str, Any]],
     reviews: list[dict[str, Any]],
 ) -> list[Condition]:
     return [
+        _judge_pull(pull),
         _judge_files(allowed_paths, files),
-        _judge_ci(check_runs),
-        _judge_review(head_sha, reviews),
+        _judge_review(pull["head"]["sha"], reviews),
     ]
 
 
@@ -60,6 +57,8 @@ def render(head_sha: str, conditions: list[Condition]) -> str:
             "",
             *lines,
             "",
+            "CI の結果は、この判定に含まれません。",
+            "",
             f"対象のコミット: {head_sha}",
         ]
     )
@@ -68,48 +67,47 @@ def render(head_sha: str, conditions: list[Condition]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("numbers", nargs="*", type=int)
+    parser.add_argument("number", type=int)
     args = parser.parse_args()
 
     repo = f"repos/{os.environ['GITHUB_REPOSITORY']}"
     allowed_paths = [p.strip() for p in os.environ["ALLOWED_PATHS"].splitlines() if p.strip()]
-    check_name = urllib.parse.quote(os.environ["CI_CHECK_NAME"], safe="")
-    if args.numbers:
-        pulls = [_gh(f"{repo}/pulls/{n}") for n in args.numbers]
-    else:
-        pulls = _gh_list(f"{repo}/pulls?state=open&base={os.environ['BASE_BRANCH']}")
-
-    auto = []
-    for pull in pulls:
-        # Dependabot の PR は、CI の auto-merge ジョブが別の条件で判定する
-        if pull["user"]["type"] == "Bot":
-            continue
-        number, head_sha = pull["number"], pull["head"]["sha"]
-        files = _gh_list(f"{repo}/pulls/{number}/files")
-        checks = _gh(f"{repo}/commits/{head_sha}/check-runs?check_name={check_name}")
-        reviews = _gh_list(f"{repo}/pulls/{number}/reviews")
-        # 名前を変えたファイルは、変更前の名前も判定に入れる（tf から docs へ移した場合など）
-        names = [
-            name for f in files for name in (f["filename"], f.get("previous_filename")) if name
-        ]
-        conditions = judge(head_sha, allowed_paths, names, checks["check_runs"], reviews)
-        # 下書きは GitHub がマージを拒否するので、呼び出し元に渡さない
-        if is_auto(conditions) and not pull["draft"]:
-            auto.append({"number": number, "head_sha": head_sha})
-        body = render(head_sha, conditions)
-        print(f"#{number}\n{body}\n")
-        if not args.dry_run:
-            _post_comment(repo, number, body)
+    pull = _gh(f"{repo}/pulls/{args.number}")
+    head_sha = pull["head"]["sha"]
+    files = _gh_list(f"{repo}/pulls/{args.number}/files")
+    reviews = _gh_list(f"{repo}/pulls/{args.number}/reviews")
+    # 名前を変えたファイルは、変更前の名前も判定に入れる（tf から docs へ移した場合など）
+    names = [name for f in files for name in (f["filename"], f.get("previous_filename")) if name]
+    conditions = judge(pull, allowed_paths, names, reviews)
+    body = render(head_sha, conditions)
+    print(body)
+    if not args.dry_run:
+        _post_comment(repo, args.number, body)
 
     # 手元で実行したときは GITHUB_OUTPUT がない
     if output := os.environ.get("GITHUB_OUTPUT"):
         with open(output, "a", encoding="utf-8") as f:
-            f.write(f"auto-merge-pulls={json.dumps(auto)}\n")
+            f.write(f"auto-merge={json.dumps(is_auto(conditions))}\nhead-sha={head_sha}\n")
+
+
+def _judge_pull(pull: dict[str, Any]) -> Condition:
+    if pull["user"]["type"] == "Bot":
+        return Condition(False, "bot が作った PR")
+    if pull["draft"]:
+        return Condition(False, "下書きの PR")
+    if pull["base"]["ref"] != pull["base"]["repo"]["default_branch"]:
+        return Condition(False, "デフォルトブランチ向けの PR ではない")
+    return Condition(True, "人が作った、デフォルトブランチ向けの PR で、下書きではない")
 
 
 def _judge_files(allowed_paths: list[str], files: list[str]) -> Condition:
     directories = tuple(p for p in allowed_paths if p.endswith("/"))
-    outside = [f for f in files if not f.startswith(directories) and f not in allowed_paths]
+    outside = [
+        f
+        for f in files
+        # allowed-paths を広げる PR が、自分自身を「自動でよい」にできないようにする
+        if f.startswith(".github/") or not (f.startswith(directories) or f in allowed_paths)
+    ]
     if not files:
         return Condition(False, "変更したファイルがない")
     if not outside:
@@ -118,16 +116,6 @@ def _judge_files(allowed_paths: list[str], files: list[str]) -> Condition:
     rest = len(outside) - MAX_LISTED_FILES
     suffix = f" ほか{rest}件" if rest > 0 else ""
     return Condition(False, f"人が見るファイルを変えている：{listed}{suffix}")
-
-
-def _judge_ci(check_runs: list[dict[str, Any]]) -> Condition:
-    if any(c["status"] != "completed" for c in check_runs):
-        return Condition(False, "CI がまだ終わっていない")
-    if not check_runs:
-        return Condition(False, "CI の結果がまだない")
-    if all(c["conclusion"] == "success" for c in check_runs):
-        return Condition(True, "CI が成功している")
-    return Condition(False, "CI が成功していない")
 
 
 def _judge_review(head_sha: str, reviews: list[dict[str, Any]]) -> Condition:

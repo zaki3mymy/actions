@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 import auto_merge_check
@@ -7,7 +6,6 @@ from auto_merge_check import judge, main, render
 
 HEAD = "a" * 40
 ALLOWED = ["src/", "docs/", "README.md"]
-CI_OK = [{"status": "completed", "conclusion": "success"}]
 
 
 def review(body="指摘はありません", commit=HEAD, login="github-actions[bot]", at="2026-01-01"):
@@ -19,18 +17,18 @@ def review(body="指摘はありません", commit=HEAD, login="github-actions[b
     }
 
 
-def pull(number, user_type="User", draft=False):
+def pull(user_type="User", draft=False, base="develop"):
     return {
-        "number": number,
         "user": {"type": user_type},
         "head": {"sha": HEAD},
         "draft": draft,
+        "base": {"ref": base, "repo": {"default_branch": "develop"}},
     }
 
 
-def verdict(files=("src/a.py",), checks=CI_OK, reviews=None):
+def verdict(files=("src/a.py",), reviews=None, **pull_options):
     conditions = judge(
-        HEAD, ALLOWED, list(files), checks, [review()] if reviews is None else reviews
+        pull(**pull_options), ALLOWED, list(files), [review()] if reviews is None else reviews
     )
     return render(HEAD, conditions).splitlines()[1].split("：")[1]
 
@@ -41,15 +39,10 @@ HUMAN = "👀 人が見る"
 
 @pytest.fixture
 def fake_github(monkeypatch, tmp_path):
-    """src だけを変え、CI もレビューも済んだ PR が1つ開いている GitHub の代わり。
-
-    番号が2の PR だけは、レビューが付いていない。
-    """
-    state = {"comments": [], "minimized": [], "reviews": [review()], "paths": []}
-    state["pulls"] = [pull(1)]
+    """src だけを変え、レビューも済んだ PR がある GitHub の代わり。"""
+    state = {"comments": [], "minimized": [], "reviews": [review()]}
 
     def gh(path, *args):
-        state["paths"].append(path)
         if path == "graphql":
             state["minimized"].append(args[-1].removeprefix("id="))
         elif args:
@@ -59,19 +52,15 @@ def fake_github(monkeypatch, tmp_path):
         elif "/files" in path:
             return [{"filename": "src/a.py"}]
         elif "/reviews" in path:
-            return [] if "/pulls/2/" in path else state["reviews"]
-        elif "/check-runs" in path:
-            return {"check_runs": CI_OK}
+            return state["reviews"]
         else:
-            return state["pulls"]
+            return pull()
 
     monkeypatch.setattr(auto_merge_check, "_gh", gh)
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
     monkeypatch.setenv("ALLOWED_PATHS", "src/\n\n  README.md\n")
-    monkeypatch.setenv("CI_CHECK_NAME", "ci / CI result")
-    monkeypatch.setenv("BASE_BRANCH", "develop")
     monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-    monkeypatch.setattr("sys.argv", ["auto_merge_check.py"])
+    monkeypatch.setattr("sys.argv", ["auto_merge_check.py", "1"])
     return state
 
 
@@ -103,17 +92,15 @@ def test_human_when_no_file_is_changed():
     assert verdict([]) == HUMAN
 
 
-@pytest.mark.parametrize(
-    "checks",
-    [
-        [],
-        [{"status": "in_progress", "conclusion": None}],
-        [{"status": "completed", "conclusion": "failure"}],
-        [{"status": "completed", "conclusion": "skipped"}],
-    ],
-)
-def test_human_when_ci_has_not_succeeded(checks):
-    assert verdict(checks=checks) == HUMAN
+def test_human_when_a_file_under_dot_github_is_changed_even_if_it_is_allowed():
+    files = [".github/workflows/claude-review.yml"]
+    conditions = judge(pull(), [".github/", *files], files, [review()])
+    assert HUMAN in render(HEAD, conditions)
+
+
+@pytest.mark.parametrize("options", [{"user_type": "Bot"}, {"draft": True}, {"base": "main"}])
+def test_human_when_the_pull_request_itself_is_not_a_target(options):
+    assert verdict(**options) == HUMAN
 
 
 @pytest.mark.parametrize(
@@ -138,7 +125,7 @@ def test_only_the_latest_claude_review_counts():
 
 
 def test_comment_shows_the_failed_condition_and_the_commit():
-    body = render(HEAD, judge(HEAD, ALLOWED, ["tf/a.tf", "src/a.py"], CI_OK, [review()]))
+    body = render(HEAD, judge(pull(), ALLOWED, ["tf/a.tf", "src/a.py"], [review()]))
     assert "- ❌ 人が見るファイルを変えている：`tf/a.tf`" in body
     assert f"対象のコミット: {HEAD}" in body
 
@@ -162,13 +149,6 @@ def test_nothing_is_posted_when_the_verdict_has_not_changed(fake_github):
     assert fake_github["minimized"] == []
 
 
-def test_settings_are_read_from_the_environment(fake_github):
-    main()
-    assert AUTO in fake_github["comments"][0]["body"]
-    assert any("base=develop&" in p for p in fake_github["paths"])
-    assert any("check_name=ci%20%2F%20CI%20result" in p for p in fake_github["paths"])
-
-
 def test_no_file_is_allowed_when_the_allowed_paths_are_empty(fake_github, monkeypatch):
     monkeypatch.setenv("ALLOWED_PATHS", "\n")
     main()
@@ -181,18 +161,12 @@ def test_the_judged_text_is_what_the_review_workflow_writes(text):
     assert text in workflow.read_text(encoding="utf-8")
 
 
-def test_output_lists_only_the_pulls_that_can_be_merged_automatically(fake_github, tmp_path):
-    fake_github["pulls"] = [pull(1), pull(2), pull(3, "Bot"), pull(4), pull(5, draft=True)]
+@pytest.mark.parametrize(("reviews", "expected"), [([review()], "true"), ([], "false")])
+def test_output_is_the_verdict_and_the_judged_commit(fake_github, tmp_path, reviews, expected):
+    fake_github["reviews"] = reviews
     main()
-    name, _, value = (tmp_path / "output").read_text().strip().partition("=")
-    assert name == "auto-merge-pulls"
-    assert json.loads(value) == [{"number": 1, "head_sha": HEAD}, {"number": 4, "head_sha": HEAD}]
-
-
-def test_output_is_an_empty_list_when_no_pull_can_be_merged_automatically(fake_github, tmp_path):
-    fake_github["pulls"] = [pull(2)]
-    main()
-    assert (tmp_path / "output").read_text() == "auto-merge-pulls=[]\n"
+    output = (tmp_path / "output").read_text()
+    assert output == f"auto-merge={expected}\nhead-sha={HEAD}\n"
 
 
 def test_main_runs_without_the_output_file(fake_github, monkeypatch):
