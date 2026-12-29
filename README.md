@@ -414,8 +414,6 @@ jobs:
       AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
 ```
 
-以前の名前の `auto-merge.yml` は、呼び出し元が `dependabot-auto-merge.yml` に移るまで残している。新しく使うときは `dependabot-auto-merge.yml` を呼ぶ。
-
 ### PR の自動マージの判定（`auto-merge-check`）
 
 PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。Dependabot の PR は対象外で、`dependabot-auto-merge.yml` が別の条件で判定し、auto-merge の予約までする。
