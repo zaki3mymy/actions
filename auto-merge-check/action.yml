@@ -1,0 +1,33 @@
+name: Auto-merge check
+description: PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない）
+
+# 再利用ワークフローにしないのは、別のファイルのスクリプトが呼び出し元に届かず、チェックアウトの手順が要るため
+inputs:
+  pull-number:
+    description: 判定する PR の番号
+    required: true
+  allowed-paths:
+    description: >-
+      自動でマージしてよいファイル（改行で区切る）。/ で終わるものはディレクトリの下すべて、それ以外はそのファイルだけを表す。
+      .github/ の下は、書いても人が見る
+    required: true
+
+outputs:
+  auto-merge:
+    description: 自動でマージしてよければ true、人が見るなら false
+    value: ${{ steps.judge.outputs.auto-merge }}
+  head-sha:
+    description: 判定したコミット
+    value: ${{ steps.judge.outputs.head-sha }}
+
+runs:
+  using: composite
+  steps:
+    - name: Judge the pull request
+      id: judge
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PULL_NUMBER: ${{ inputs.pull-number }}
+        ALLOWED_PATHS: ${{ inputs.allowed-paths }}
+      run: python3 "$GITHUB_ACTION_PATH/auto_merge_check.py" "$PULL_NUMBER"

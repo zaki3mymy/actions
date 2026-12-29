@@ -1,6 +1,6 @@
 # actions
 
-Shared GitHub Actions reusable workflows and pre-commit hooks.
+Shared GitHub Actions reusable workflows, composite actions and pre-commit hooks.
 
 ## Workflows
 
@@ -26,7 +26,11 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 
 | ワークフロー | 説明 |
 |---|---|
-| `auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
+| `dependabot-auto-merge.yml` | 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する（満たさなければ解除する） |
+
+| composite action | 説明 |
+|---|---|
+| `auto-merge-check` | PR を自動でマージしてよいかを判定し、PR のコメントに表示する（マージはしない） |
 
 ### レビュー
 
@@ -42,6 +46,7 @@ SemVer のタグと GitHub リリースを扱うワークフロー群。
 |---|---|
 | `actionlint.yml` | ワークフローに変更のある PR で、すべてのワークフローを [actionlint](https://github.com/rhysd/actionlint) で検査する（手動でも実行できる） |
 | `conftest.yml` | `policy/` や pre-commit のフックに変更のある PR で、ポリシーの書式とテストを [conftest](https://www.conftest.dev/) で検査する（手動でも実行できる） |
+| `pytest.yml` | Python のスクリプトに変更のある PR で、書式を [ruff](https://docs.astral.sh/ruff/) で、動きを [pytest](https://docs.pytest.org/) で検査する（手動でも実行できる） |
 
 ## pre-commit のフック
 
@@ -361,7 +366,7 @@ jobs:
       PR_APP_PRIVATE_KEY: ${{ secrets.DEPENDENCY_UPDATER_APP_PRIVATE_KEY }}
 ```
 
-### Dependabot の PR の自動マージ（`auto-merge.yml`）
+### Dependabot の PR の自動マージ（`dependabot-auto-merge.yml`）
 
 条件を満たす Dependabot の PR に、GitHub の auto-merge を予約する。マージそのものは、ruleset の必須チェックがそろった時点で GitHub が行う（[zaki3mymy/nandemo-oshirase#171](https://github.com/zaki3mymy/nandemo-oshirase/issues/171)）。
 
@@ -399,7 +404,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: zaki3mymy/actions/.github/workflows/auto-merge.yml@main
+    uses: zaki3mymy/actions/.github/workflows/dependabot-auto-merge.yml@main
     with:
       checks-result: ${{ needs.checks.result }}
       terraform-plan-result: ${{ needs.terraform-plan.result }}
@@ -407,6 +412,62 @@ jobs:
     secrets:
       AUTO_MERGE_APP_CLIENT_ID: ${{ secrets.AUTO_MERGE_APP_CLIENT_ID }}
       AUTO_MERGE_APP_PRIVATE_KEY: ${{ secrets.AUTO_MERGE_APP_PRIVATE_KEY }}
+```
+
+以前の名前の `auto-merge.yml` は、呼び出し元が `dependabot-auto-merge.yml` に移るまで残している。新しく使うときは `dependabot-auto-merge.yml` を呼ぶ。
+
+### PR の自動マージの判定（`auto-merge-check`）
+
+PR を自動でマージしてよいかを判定し、PR のコメントに表示する。マージはしない。判定を出力するので、マージするかは呼び出し元で決める。Dependabot の PR は対象外で、`dependabot-auto-merge.yml` が別の条件で判定し、auto-merge の予約までする。
+
+- 次をすべて満たすと「自動でよい」、1つでも満たさないと「人が見る」と判定する。
+  - デフォルトブランチ向けの PR で、下書きでも bot が作った PR でもない
+  - 変えたファイルが、すべて `allowed-paths` にある。`.github/` の下は、`allowed-paths` に書いても「人が見る」にする（`allowed-paths` を広げる PR が、自分自身を「自動でよい」にできないようにするため）
+  - `claude-review.yml` のレビューが最新のコミットを見ていて、指摘も「確認できなかったこと」もない
+- CI の成功と、スレッドの解決は見ない。ruleset で必須にし、GitHub の auto-merge を予約して、GitHub に待たせる。
+- 判定が変わると新しくコメントし、前のコメントを折りたたむ。プッシュしただけでは判定し直さないので、どのコミットの判定かをコメントに書く。
+
+| 入力 | 既定 | 内容 |
+|---|---|---|
+| `pull-number` | （必須） | 判定する PR の番号 |
+| `allowed-paths` | （必須） | 自動でマージしてよいファイル（改行で区切る）。`/` で終わるものはディレクトリの下すべて、それ以外はそのファイルだけを表す |
+
+| 出力 | 内容 |
+|---|---|
+| `auto-merge` | 自動でマージしてよければ `true`、人が見るなら `false` |
+| `head-sha` | 判定したコミット |
+
+`claude-review.yml` を呼ぶワークフローに、レビューの後で動くジョブとして足す。レビューが動かなかったとき（`@claude review` 以外のコメントなど）は、このジョブも動かない。
+
+```yaml
+  auto-merge-check:
+    name: Auto-merge check
+    needs: review # claude-review.yml を呼ぶジョブ
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write # 判定をコメントするため
+    steps:
+      - uses: zaki3mymy/actions/auto-merge-check@main
+        id: check
+        with:
+          pull-number: ${{ github.event.pull_request.number || github.event.issue.number }}
+          allowed-paths: |
+            src/
+            docs/
+            README.md
+```
+
+判定をもとに auto-merge を予約するときは、次に注意する。
+
+- 判定の後にプッシュされたコミットを予約しないように、`head-sha` を指定する（`gh pr merge --auto --match-head-commit`）。
+- 予約した後にプッシュされたら、予約を解除する。解除しないと、レビューしていないコミットも、CI が通ればマージされる。
+- `GITHUB_TOKEN` ではなく GitHub App のトークンを使う（`GITHUB_TOKEN` でマージすると、push のイベントが発火せず、マージ後の CD が動かないため）。
+
+コメントせずに結果だけを見るには、手元で `--dry-run` を付けて実行する。
+
+```bash
+GITHUB_REPOSITORY=<owner>/<repo> ALLOWED_PATHS=$'src/\ndocs/\nREADME.md' \
+  python3 auto-merge-check/auto_merge_check.py --dry-run <PR の番号>
 ```
 
 ### Claude による PR のレビュー（`claude-review.yml`）
@@ -458,6 +519,6 @@ jobs:
 | `BACK_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
 | `PR_APP_CLIENT_ID` | `update-otel-lambda-layers.yml` で PR を作る GitHub App の Client ID。呼び出し元が、依存の更新用の App（例: リポジトリのシークレット `DEPENDENCY_UPDATER_APP_CLIENT_ID`）を渡す |
 | `PR_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵（例: `DEPENDENCY_UPDATER_APP_PRIVATE_KEY`） |
-| `AUTO_MERGE_APP_CLIENT_ID` | `auto-merge.yml` で auto-merge を予約・解除する GitHub App（merge の App）の Client ID。呼び出し元の Dependabot secrets に登録する |
+| `AUTO_MERGE_APP_CLIENT_ID` | `dependabot-auto-merge.yml` で auto-merge を予約・解除する GitHub App（merge の App）の Client ID。呼び出し元の Dependabot secrets に登録する |
 | `AUTO_MERGE_APP_PRIVATE_KEY` | 上の GitHub App の秘密鍵 |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude-review.yml` で Claude のサブスクリプションを使うためのトークン。`claude setup-token` で発行する |
